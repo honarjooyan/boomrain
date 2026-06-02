@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="fa">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>بمب باران </title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body {
+            background: #0a1a1f;
+            overflow: hidden;
+            touch-action: pan-x pan-y;
+            font-family: 'Segoe UI', 'Courier New', monospace;
+        }
+
+        canvas {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: block;
+            background: radial-gradient(circle at 20% 30%, #1c3e2a, #071a12);
+            cursor: none;
+        }
+
+        .health-top {
+            position: fixed;
+            top: 15px;
+            right: 18px;
+            background: rgba(0, 0, 0, 0.6);
+            backdrop-filter: blur(8px);
+            padding: 6px 16px;
+            border-radius: 40px;
+            z-index: 200;
+            font-weight: bold;
+            font-size: 1rem;
+            color: #ffaa66;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            pointer-events: none;
+            font-family: monospace;
+        }
+        .health-top span {
+            font-size: 1.6rem;
+            font-weight: 900;
+            color: #ff6644;
+        }
+
+        .restart-btn {
+            position: fixed;
+            bottom: 30%;
+            left: 50%;
+            transform: translateX(-50%);
+            background: linear-gradient(135deg, #ff7722, #b93e0e);
+            border: none;
+            padding: 14px 34px;
+            border-radius: 60px;
+            color: white;
+            font-weight: bold;
+            font-size: 1.4rem;
+            z-index: 300;
+            cursor: pointer;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+            transition: 0.1s ease;
+            font-family: inherit;
+            display: none;
+        }
+        .restart-btn:active {
+            transform: translateX(-50%) scale(0.96);
+        }
+
+        .game-status {
+            position: fixed;
+            top: 20px;
+            left: 0;
+            right: 0;
+            text-align: center;
+            font-size: 1rem;
+            font-weight: bold;
+            text-shadow: 1px 1px 0 #000;
+            pointer-events: none;
+            z-index: 100;
+            color: #ffcc88;
+            background: none;
+            padding: 5px;
+        }
+
+        .music-btn {
+            position: fixed;
+            bottom: 20px;
+            left: 18px;
+            background: rgba(0, 0, 0, 0.6);
+            backdrop-filter: blur(8px);
+            border: none;
+            border-radius: 50px;
+            padding: 10px 16px;
+            color: #ffaa66;
+            font-size: 1.2rem;
+            z-index: 300;
+            cursor: pointer;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+<canvas id="gameCanvas"></canvas>
+<div class="health-top">
+    ❤️ جان <span id="healthValue">3</span>
+</div>
+<div class="game-status" id="gameStatusMsg">🔥 به چپ یا راست بکش تا از بمب‌ها فرار کنی</div>
+<button id="restartButton" class="restart-btn">🔥 شروع مجدد 🔥</button>
+<button id="musicToggleBtn" class="music-btn">🎵 آهنگ روشن</button>
+
+<script>
+    (function(){
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // ---------- سیستم آهنگ ----------
+        let audio = new Audio();
+        let musicEnabled = true;
+        let isPlaying = false;
+        
+        // ⚠️ نام فایل آهنگ خود را اینجا قرار دهید ⚠️
+        audio.src = "https://uploadkon.ir/uploads/47f702_26trimmed-audio-1780388123203.mp3";   // <------ آهنگ خود را با این نام در کنار فایل HTML بگذارید
+        audio.loop = true;
+        audio.volume = 0.5;
+        
+        function playMusic() {
+            if(musicEnabled && !gameActiveFlag && !isPlaying) {
+                // فقط وقتی بازی فعال نیست (منو یا ریست) برای شروع مجدد
+            }
+            if(musicEnabled && gameActiveFlag && !isPlaying){
+                audio.play().catch(e => console.log("audio play blocked", e));
+                isPlaying = true;
+            }
+        }
+        
+        function stopMusic() {
+            if(audio){
+                audio.pause();
+                audio.currentTime = 0;
+                isPlaying = false;
+            }
+        }
+        
+        function restartMusic() {
+            if(audio && musicEnabled){
+                audio.pause();
+                audio.currentTime = 0;
+                audio.play().catch(e => console.log(e));
+                isPlaying = true;
+            }
+        }
+        
+        const musicToggleBtn = document.getElementById('musicToggleBtn');
+        musicToggleBtn.addEventListener('click', () => {
+            musicEnabled = !musicEnabled;
+            if(musicEnabled){
+                if(gameActiveFlag && !gameOverFlag){
+                    audio.play().catch(e=>console.log(e));
+                    isPlaying = true;
+                }
+                musicToggleBtn.innerText = "🎵 آهنگ روشن";
+            } else {
+                audio.pause();
+                isPlaying = false;
+                musicToggleBtn.innerText = "🔇 آهنگ خاموش";
+            }
+        });
+        
+        // ---------- متغیرهای بازی ----------
+        let W, H;
+        function resize(){
+            W = window.innerWidth;
+            H = window.innerHeight;
+            canvas.width = W;
+            canvas.height = H;
+        }
+        window.addEventListener('resize', ()=>{
+            resize();
+            placeSoldierInBounds();
+        });
+        resize();
+        
+        let soldier = {
+            x: 0, y: 0,
+            radius: 28,
+            health: 3,
+            invincibleTimer: 0
+        };
+        
+        let drones = [];
+        let bombs = [];
+        let explosions = [];
+        let gameActiveFlag = true;
+        let gameOverFlag = false;
+        
+        let lastDroneSpawn = 0;
+        let droneSpawnDelay = 1700;
+        
+        const healthSpan = document.getElementById('healthValue');
+        const statusMsg = document.getElementById('gameStatusMsg');
+        const restartBtn = document.getElementById('restartButton');
+        
+        let targetX = soldier.x;
+        
+        // -------- کلاس پهپاد ---------
+        class Drone {
+            constructor(x) {
+                this.x = x || 50 + Math.random() * (W - 100);
+                this.y = 40 + Math.random() * 70;
+                this.radius = 28;
+                this.speedX = (Math.random() - 0.5) * 0.9;
+                this.color = "#5b7e6e";
+                this.bombTimer = 0;
+            }
+            update(){
+                this.x += this.speedX;
+                if(this.x < 30) this.x = 30;
+                if(this.x > W-30) this.x = W-30;
+                
+                if(this.bombTimer <= 0 && gameActiveFlag && soldier.health > 0){
+                    bombs.push(new Bomb(this.x, this.y + 12));
+                    this.bombTimer = 35 + Math.random() * 30;
+                } else {
+                    this.bombTimer--;
+                }
+            }
+            draw(){
+                ctx.save();
+                ctx.shadowBlur = 6;
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.ellipse(this.x, this.y, this.radius, this.radius*0.6, 0, 0, Math.PI*2);
+                ctx.fill();
+                ctx.fillStyle = "#2f6a48";
+                ctx.beginPath();
+                ctx.moveTo(this.x+20, this.y-5);
+                ctx.lineTo(this.x+38, this.y);
+                ctx.lineTo(this.x+20, this.y+6);
+                ctx.fill();
+                ctx.fillStyle = "#aaaaaa";
+                ctx.fillRect(this.x-15, this.y-8, 30, 8);
+                ctx.fillStyle = "red";
+                ctx.beginPath();
+                ctx.arc(this.x+10, this.y-3, 4, 0, Math.PI*2);
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+        
+        class Bomb {
+            constructor(x, y){
+                this.x = x;
+                this.y = y;
+                this.radius = 10;
+                this.speedY = 5.8;
+            }
+            update(){
+                this.y += this.speedY;
+            }
+            draw(){
+                ctx.fillStyle = "#ff7733";
+                ctx.shadowBlur = 8;
+                ctx.beginPath();
+                ctx.ellipse(this.x, this.y, this.radius, this.radius*1.2, 0, 0, Math.PI*2);
+                ctx.fill();
+                ctx.fillStyle = "#dd4411";
+                ctx.beginPath();
+                ctx.arc(this.x-2, this.y-2, 3, 0, Math.PI*2);
+                ctx.fill();
+            }
+        }
+        
+        class ExplodeParticle {
+            constructor(x, y){
+                this.x = x; this.y = y;
+                this.vx = (Math.random()-0.5)*7;
+                this.vy = (Math.random()-0.5)*6 - 1.5;
+                this.life = 1;
+                this.size = 3+Math.random()*8;
+                this.color = `hsl(${Math.random()*40+20}, 95%, 60%)`;
+            }
+            update(){
+                this.x += this.vx;
+                this.y += this.vy;
+                this.vy += 0.2;
+                this.life -= 0.03;
+                return this.life > 0;
+            }
+            draw(){
+                ctx.globalAlpha = this.life*0.85;
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size*(0.5+this.life*0.5), 0, Math.PI*2);
+                ctx.fill();
+                ctx.globalAlpha=1;
+            }
+        }
+        
+        function addExplosion(px, py, count=28){
+            for(let i=0;i<count;i++) explosions.push(new ExplodeParticle(px, py));
+        }
+        
+        function drawSoldier(){
+            ctx.save();
+            if(soldier.invincibleTimer > 0 && (Math.floor(Date.now()/70)%2 === 0)){
+                ctx.globalAlpha = 0.55;
+            }
+            ctx.shadowBlur = 6;
+            ctx.fillStyle = "#4f9f6e";
+            ctx.beginPath();
+            ctx.ellipse(soldier.x, soldier.y, soldier.radius, soldier.radius*0.9, 0, 0, Math.PI*2);
+            ctx.fill();
+            ctx.fillStyle = "#c7a45b";
+            ctx.beginPath();
+            ctx.ellipse(soldier.x-6, soldier.y-7, 8, 10, 0, 0, Math.PI*2);
+            ctx.fill();
+            ctx.fillStyle = "#211010";
+            ctx.beginPath();
+            ctx.arc(soldier.x-10, soldier.y-10, 3, 0, Math.PI*2);
+            ctx.fill();
+            ctx.fillStyle = "#9c7c3c";
+            ctx.fillRect(soldier.x-12, soldier.y+4, 24, 10);
+            ctx.fillStyle = "#3e2a1a";
+            ctx.fillRect(soldier.x-5, soldier.y+12, 10, 12);
+            ctx.restore();
+        }
+        
+        function handleCollisions(){
+            for(let i=0;i<bombs.length;i++){
+                const b = bombs[i];
+                const dist = Math.hypot(soldier.x - b.x, soldier.y - b.y);
+                if(dist < soldier.radius + b.radius && gameActiveFlag){
+                    bombs.splice(i,1);
+                    if(soldier.invincibleTimer <= 0){
+                        soldier.health--;
+                        soldier.invincibleTimer = 48;
+                        addExplosion(soldier.x, soldier.y-10, 30);
+                        healthSpan.innerText = soldier.health;
+                        if(soldier.health <= 0){
+                            gameActiveFlag = false;
+                            gameOverFlag = true;
+                            statusMsg.innerText = "";
+                            addExplosion(soldier.x, soldier.y, 48);
+                            restartBtn.style.display = "block";
+                            stopMusic();  // قطع آهنگ هنگام باخت
+                        }
+                    }
+                    i--;
+                }
+            }
+            if(soldier.invincibleTimer > 0) soldier.invincibleTimer--;
+        }
+        
+        function updateGame(){
+            if(!gameActiveFlag) return;
+            
+            const now = Date.now();
+            if(now - lastDroneSpawn > droneSpawnDelay && drones.length < 9){
+                drones.push(new Drone());
+                lastDroneSpawn = now;
+                if(droneSpawnDelay > 1000 && drones.length > 5) droneSpawnDelay = Math.max(950, droneSpawnDelay-30);
+            }
+            
+            let dx = targetX - soldier.x;
+            soldier.x += dx * 0.22;
+            soldier.x = Math.min(Math.max(soldier.x, soldier.radius+10), W - soldier.radius-10);
+            
+            for(let i=0;i<drones.length;i++){
+                drones[i].update();
+                if(drones[i].y > H+100 || drones[i].x < -70 || drones[i].x > W+70){
+                    drones.splice(i,1);
+                    i--;
+                }
+            }
+            
+            for(let i=0;i<bombs.length;i++){
+                bombs[i].update();
+                if(bombs[i].y > H + 90){
+                    bombs.splice(i,1);
+                    i--;
+                }
+            }
+            
+            handleCollisions();
+        }
+        
+        function drawBackground(){
+            const grad = ctx.createLinearGradient(0,0,0,H);
+            grad.addColorStop(0,"#1f543a");
+            grad.addColorStop(1,"#0f2a1e");
+            ctx.fillStyle = grad;
+            ctx.fillRect(0,0,W,H);
+            ctx.fillStyle = "#5a6e3e";
+            ctx.fillRect(0, H-70, W, 70);
+            ctx.fillStyle = "#7b5e3a";
+            for(let i=0;i<12;i++) ctx.fillRect(i*90, H-68, 45, 12);
+            ctx.fillStyle = "#ffffff22";
+            ctx.beginPath();
+            ctx.ellipse(120, 55, 70, 35, 0, 0, Math.PI*2);
+            ctx.fill();
+        }
+        
+        function drawAll(){
+            drawBackground();
+            for(let d of drones) d.draw();
+            for(let b of bombs) b.draw();
+            for(let ex of explosions) ex.draw();
+            drawSoldier();
+            
+            if(!gameActiveFlag){
+                ctx.font = `bold ${Math.floor(H/12)}px "Courier New"`;
+                ctx.fillStyle = "#ff8844";
+                ctx.shadowBlur = 8;
+                ctx.fillText("GAME OVER", W/2-130, H/2-60);
+            }
+            ctx.font = "bold 17px monospace";
+            ctx.fillStyle = "#ffffccaa";
+            ctx.fillText("←  لمس کن و حرکت بده  →", W/2-100, H-25);
+        }
+        
+        function handleTouchStart(e){
+            e.preventDefault();
+            const rect = canvas.getBoundingClientRect();
+            let touchX = e.touches[0].clientX - rect.left;
+            touchX = Math.min(W, Math.max(0, touchX));
+            targetX = touchX;
+        }
+        function handleTouchMove(e){
+            e.preventDefault();
+            const rect = canvas.getBoundingClientRect();
+            let touchX = e.touches[0].clientX - rect.left;
+            touchX = Math.min(W, Math.max(0, touchX));
+            targetX = touchX;
+        }
+        function handleMouseMove(e){
+            if(!gameActiveFlag) return;
+            const rect = canvas.getBoundingClientRect();
+            let mx = e.clientX - rect.left;
+            mx = Math.min(W, Math.max(0, mx));
+            targetX = mx;
+        }
+        
+        function resetGame(){
+            gameActiveFlag = true;
+            gameOverFlag = false;
+            soldier.health = 3;
+            soldier.x = W/2;
+            targetX = soldier.x;
+            soldier.y = H - 85;
+            soldier.invincibleTimer = 0;
+            drones = [];
+            bombs = [];
+            explosions = [];
+            droneSpawnDelay = 1700;
+            lastDroneSpawn = Date.now();
+            healthSpan.innerText = "3";
+            statusMsg.innerText = "";
+            restartBtn.style.display = "none";
+            for(let i=0;i<2;i++) drones.push(new Drone(100 + i*200));
+            
+            // شروع مجدد آهنگ
+            if(musicEnabled){
+                restartMusic();
+            }
+        }
+        
+        function placeSoldierInBounds(){
+            soldier.y = H - 85;
+            soldier.x = Math.min(Math.max(soldier.x, soldier.radius+10), W-soldier.radius-10);
+            targetX = soldier.x;
+        }
+        
+        function animate(){
+            updateGame();
+            drawAll();
+            requestAnimationFrame(animate);
+        }
+        
+        function initEvents(){
+            canvas.addEventListener('touchstart', handleTouchStart, {passive:false});
+            canvas.addEventListener('touchmove', handleTouchMove, {passive:false});
+            canvas.addEventListener('mousemove', handleMouseMove);
+            restartBtn.addEventListener('click', ()=>{
+                resetGame();
+            });
+        }
+        
+        function init(){
+            resize();
+            soldier.x = W/2;
+            soldier.y = H - 85;
+            targetX = soldier.x;
+            resetGame();
+            initEvents();
+            animate();
+            // شروع آهنگ اولیه
+            if(musicEnabled){
+                setTimeout(()=>{
+                    audio.play().catch(e=>console.log(e));
+                    isPlaying = true;
+                }, 100);
+            }
+        }
+        
+        init();
+    })();
+</script>
+</body>
+</html>
